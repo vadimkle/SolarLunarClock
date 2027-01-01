@@ -1,6 +1,13 @@
 <!doctype html>
 <html lang="ru">
     <head>
+        <link rel="manifest" href="manifest.json" />
+        <meta name="theme-color" content="#1e1e24" />
+        <script>
+          if ("serviceWorker" in navigator) {
+            navigator.serviceWorker.register("./sw.js");
+          }
+        </script>
         <meta charset="UTF-8" />
         <title>Солнечные Часы (Sunrise-Sunset API v2)</title>
         <style>
