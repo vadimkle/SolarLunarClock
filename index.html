@@ -205,7 +205,29 @@
             .view-toggles button.active {
                 border-color: #d90429;
             }
+
+            .source-badge {
+                display: inline-block;
+                padding: 1px 6px;
+                border-radius: 4px;
+                font-size: 11px;
+                font-weight: 600;
+                letter-spacing: 0.2px;
+            }
+
+            .source-badge.local {
+                background: rgba(76, 201, 240, 0.15);
+                color: #90e0ef;
+                border: 1px solid rgba(76, 201, 240, 0.35);
+            }
+
+            .source-badge.api {
+                background: rgba(244, 162, 97, 0.15);
+                color: #f4a261;
+                border: 1px solid rgba(244, 162, 97, 0.35);
+            }
         </style>
+        <script src="./tz.js"></script>
     </head>
     <body>
         <div class="view-toggles">
@@ -229,6 +251,15 @@
                     <option value="minimal">Минимализм</option>
                     <option value="photo" selected>Фото</option>
                     <option value="none">Скрыть</option>
+                </select>
+            </label>
+            
+            <label>
+                Данные:
+                <select id="dataSource">
+                    <option value="local" selected>Автономно (JS)</option>
+                    <option value="auto">Авто (API → JS)</option>
+                    <option value="api">Sunrise-Sunset API</option>
                 </select>
             </label>
 
@@ -307,6 +338,7 @@
                 info: document.getElementById("info"),
                 noonTop: document.getElementById("noonTop"),
                 moonStyle: document.getElementById("moonStyle"),
+                dataSource: document.getElementById("dataSource"),
                 lat: document.getElementById("latInput"),
                 lng: document.getElementById("lngInput"),
                 date: document.getElementById("dateInput"),
@@ -457,6 +489,7 @@
                     if (typeof saved.lng === "number" && !Number.isNaN(saved.lng)) DOM.lng.value = saved.lng;
                     if (typeof saved.noonTop === "boolean") DOM.noonTop.checked = saved.noonTop;
                     if (typeof saved.moonStyle === "string") DOM.moonStyle.value = saved.moonStyle;
+                    if (typeof saved.dataSource === "string") DOM.dataSource.value = saved.dataSource;
                 } catch (e) {
                     console.warn("Ошибка чтения настроек:", e);
                 }
@@ -470,6 +503,7 @@
                         lng,
                         noonTop: DOM.noonTop.checked,
                         moonStyle: DOM.moonStyle.value,
+                        dataSource: DOM.dataSource.value,
                     };
                     localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(data));
                 } catch (e) {
@@ -592,54 +626,230 @@
                      `<div class="moon-summary"></div>`;
                 }
 
+                const isLocal = sunData.raw?.source === "local";
+                const sourceBadgeHtml = isLocal
+                    ? `<span class="source-badge local" title="Рассчитано локально в браузере">JS-расчёт</span>`
+                    : `<span class="source-badge api" title="Данные получены с Sunrise-Sunset.org">API v2</span>`;
+
                 DOM.info.innerHTML =
-                    `<div class="moon-summary"><span><b>${sunData.tzid}</b></span> • <span>${statusText}</span></div>` +
+                    `<div class="moon-summary"><span><b>${sunData.tzid}</b> • ${statusText}</span>${sourceBadgeHtml}</div>` +
                     `<div class="moon-summary"><span>Долгота дня:</span><span><b>${dayLengthText}</b></span></div>` +
                     `<div class="events-list">${eventsHtml || "Нет событий для выбранных суток"}</div>` +
                     moonInfoHtml;
             }
 
-            async function fetchSunData(force = false) {
-                const coords = getValidatedCoords();
-                if (!coords.isValid) {
-                    DOM.info.textContent = "Введите корректные значения широты (-90..90) и долготы (-180..180)";
-                    return;
+            // --- Автономный астрономический расчёт (Солнце, сумерки, Луна, TZ) ---
+
+            function resolveTimeZone(lat, lng) {
+                if (typeof tzlookup === "function") {
+                    try {
+                        return tzlookup(lat, lng);
+                    } catch (e) {}
+                }
+                const localCoords = getValidatedCoords();
+                if (Math.abs(lat - CONFIG.DEFAULT_LAT) < 1 && Math.abs(lng - CONFIG.DEFAULT_LNG) < 1) {
+                    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+                }
+                // Фолбэк для океана или офлайна: POSIX-зона Etc/GMT (знак инвертирован)
+                const offsetHours = Math.round(lng / 15);
+                if (offsetHours === 0) return "UTC";
+                return offsetHours > 0 ? `Etc/GMT-${offsetHours}` : `Etc/GMT+${Math.abs(offsetHours)}`;
+            }
+
+            function getTzOffsetMinutesAt(utcDate, tzid) {
+                try {
+                    const parts = new Intl.DateTimeFormat("en-US", {
+                        timeZone: tzid,
+                        year: "numeric",
+                        month: "2-digit",
+                        day: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        second: "2-digit",
+                        hour12: false,
+                    }).formatToParts(utcDate);
+                    const get = (t) => Number(parts.find((p) => p.type === t).value);
+                    const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
+                    return Math.round((asUtc - utcDate.getTime()) / 60000);
+                } catch (e) {
+                    return -utcDate.getTimezoneOffset();
+                }
+            }
+
+            function getSunAltitudeDeg(date, latDeg, lngDeg) {
+                const rad = Math.PI / 180;
+                const d = date.getTime() / 86400000 - 10957.5;
+                const g = (357.529 + 0.98560028 * d) * rad;
+                const q = (280.459 + 0.98564736 * d) * rad;
+                const L = q + (1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
+                const eps = (23.439 - 0.00000036 * d) * rad;
+
+                const ra = Math.atan2(Math.cos(eps) * Math.sin(L), Math.cos(L));
+                const dec = Math.asin(Math.sin(eps) * Math.sin(L));
+
+                const gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+                const H = (gmst * 15 + lngDeg) * rad - ra;
+                const lat = latDeg * rad;
+
+                const sinAlt = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(H);
+                return Math.asin(Math.max(-1, Math.min(1, sinAlt))) / rad;
+            }
+
+            function getMoonTopocentricAltDeg(date, latDeg, lngDeg) {
+                const rad = Math.PI / 180;
+                const d = date.getTime() / 86400000 - 10957.5;
+                const eps = (23.439 - 0.00000036 * d) * rad;
+
+                const lMoon = (218.316 + 13.176396 * d) * rad;
+                const mMoon = (134.963 + 13.064993 * d) * rad;
+                const fMoon = (93.272 + 13.22935 * d) * rad;
+
+                const lon = lMoon + 6.289 * Math.sin(mMoon) * rad;
+                const latM = 5.128 * Math.sin(fMoon) * rad;
+
+                const ra = Math.atan2(Math.sin(lon) * Math.cos(eps) - Math.tan(latM) * Math.sin(eps), Math.cos(lon));
+                const dec = Math.asin(Math.sin(latM) * Math.cos(eps) + Math.cos(latM) * Math.sin(eps) * Math.sin(lon));
+
+                const gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+                const H = (gmst * 15 + lngDeg) * rad - ra;
+                const lat = latDeg * rad;
+
+                const sinAlt = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(H);
+                const geoAlt = Math.asin(Math.max(-1, Math.min(1, sinAlt))) / rad;
+                // Поправка на горизонтальный параллакс Луны (~0.95°) и рефракцию (~0.57° у горизонта)
+                return geoAlt - 0.95 * Math.cos(geoAlt * rad) + 0.57;
+            }
+
+            function findCrossingHour(startUtcMs, altFn, targetAlt, rising) {
+                const stepMin = 10;
+                let prevH = 0;
+                let prevVal = altFn(new Date(startUtcMs)) - targetAlt;
+
+                for (let m = stepMin; m <= 1440; m += stepMin) {
+                    const curH = m / 60;
+                    const curVal = altFn(new Date(startUtcMs + m * 60000)) - targetAlt;
+                    const crossed = rising ? prevVal < 0 && curVal >= 0 : prevVal >= 0 && curVal < 0;
+
+                    if (crossed) {
+                        // Линейная интерполяция + 1 итерация уточнения
+                        let t = prevH + (curH - prevH) * (-prevVal / (curVal - prevVal));
+                        const midVal = altFn(new Date(startUtcMs + t * 3600000)) - targetAlt;
+                        const dVal = (curVal - prevVal) / (curH - prevH);
+                        if (Math.abs(dVal) > 1e-6) t -= midVal / dVal;
+                        return Math.max(0, Math.min(23.999, t));
+                    }
+                    prevH = curH;
+                    prevVal = curVal;
+                }
+                return null;
+            }
+
+            function computeLocalAstronomy(dateStr, lat, lng) {
+                const tzid = resolveTimeZone(lat, lng);
+                const [y, m, d] = dateStr.split("-").map(Number);
+
+                // Полночь выбранного дня в часовом поясе города
+                const roughUtc = new Date(Date.UTC(y, m - 1, d, 0, 0, 0));
+                const offsetMin = getTzOffsetMinutesAt(roughUtc, tzid);
+                const localMidnightUtcMs = Date.UTC(y, m - 1, d, 0, 0, 0) - offsetMin * 60000;
+
+                const sunAlt = (dt) => getSunAltitudeDeg(dt, lat, lng);
+                const moonAlt = (dt) => getMoonTopocentricAltDeg(dt, lat, lng);
+
+                const sunrise = findCrossingHour(localMidnightUtcMs, sunAlt, -0.833, true);
+                const sunset = findCrossingHour(localMidnightUtcMs, sunAlt, -0.833, false);
+
+                // Статус дня и продолжительность
+                const noonAlt = sunAlt(new Date(localMidnightUtcMs + 12 * 3600000));
+                const midnightAlt = sunAlt(new Date(localMidnightUtcMs));
+                let sunStatus = "normal";
+                let dayLengthSec = null;
+
+                if (sunrise !== null && sunset !== null) {
+                    dayLengthSec = Math.round(((sunset - sunrise + 24) % 24) * 3600);
+                } else if (noonAlt > -0.833 && midnightAlt > -0.833) {
+                    sunStatus = "midnight_sun";
+                    dayLengthSec = 86400;
+                } else if (noonAlt <= -0.833 && midnightAlt <= -0.833) {
+                    sunStatus = "polar_night";
+                    dayLengthSec = 0;
                 }
 
-                // Автоматический переход на новые сутки, если дата не зафиксирована вручную
-                const todayStr = getTodayDateString();
-                if (!state.isManualDate && DOM.date.value !== todayStr) {
-                    DOM.date.value = todayStr;
-                    state.lastAutoDateStr = todayStr;
-                }
+                // Фаза и освещённость Луны на местный полдень (как в API v2)
+                const noonDate = new Date(localMidnightUtcMs + 12 * 3600000);
+                const daysJ2000 = noonDate.getTime() / 86400000 - 10957.5;
+                const rad = Math.PI / 180;
 
-                const dateVal = DOM.date.value || todayStr;
-                saveSettings();
+                const gSun = (357.529 + 0.98560028 * daysJ2000) * rad;
+                const lSun = (280.459 + 0.98564736 * daysJ2000) * rad + (1.915 * Math.sin(gSun) + 0.02 * Math.sin(2 * gSun)) * rad;
+                const lMoon = (218.316 + 13.176396 * daysJ2000) * rad + 6.289 * Math.sin((134.963 + 13.064993 * daysJ2000) * rad) * rad;
 
-                const cacheKey = `${dateVal}_${coords.lat}_${coords.lng}`;
-                if (!force && state.lastCacheKey === cacheKey && state.sunData) return;
+                let elongation = ((lMoon - lSun) / rad) % 360;
+                if (elongation < 0) elongation += 360;
 
-                DOM.info.classList.add("loading");
+                const moonIllumination = ((1 - Math.cos(elongation * rad)) / 2) * 100;
+                const phaseIndex = Math.floor(((elongation + 22.5) % 360) / 45);
+                const phaseNames = [
+                    "New Moon",
+                    "Waxing Crescent",
+                    "First Quarter",
+                    "Waxing Gibbous",
+                    "Full Moon",
+                    "Waning Gibbous",
+                    "Last Quarter",
+                    "Waning Crescent",
+                ];
+
+                const formatIsoFromHour = (hFloat) => {
+                    if (hFloat === null) return null;
+                    return `${dateStr}T${formatDecimalHours(hFloat)}:00`;
+                };
+
+                const moonriseH = findCrossingHour(localMidnightUtcMs, moonAlt, 0, true);
+                const moonsetH = findCrossingHour(localMidnightUtcMs, moonAlt, 0, false);
+
+                return {
+                    tzid,
+                    sunStatus,
+                    astroBegin: findCrossingHour(localMidnightUtcMs, sunAlt, -18, true),
+                    nautBegin: findCrossingHour(localMidnightUtcMs, sunAlt, -12, true),
+                    civilBegin: findCrossingHour(localMidnightUtcMs, sunAlt, -6, true),
+                    goldenMorningBegin: findCrossingHour(localMidnightUtcMs, sunAlt, -4, true),
+                    sunrise,
+                    goldenMorningEnd: findCrossingHour(localMidnightUtcMs, sunAlt, 6, true),
+                    goldenEveningBegin: findCrossingHour(localMidnightUtcMs, sunAlt, 6, false),
+                    sunset,
+                    blueEveningBegin: findCrossingHour(localMidnightUtcMs, sunAlt, -4, false),
+                    civilEnd: findCrossingHour(localMidnightUtcMs, sunAlt, -6, false),
+                    nautEnd: findCrossingHour(localMidnightUtcMs, sunAlt, -12, false),
+                    astroEnd: findCrossingHour(localMidnightUtcMs, sunAlt, -18, false),
+
+                    moonPhase: phaseNames[phaseIndex],
+                    moonIllumination,
+                    moonrise: formatIsoFromHour(moonriseH),
+                    moonset: formatIsoFromHour(moonsetH),
+
+                    raw: { day_length: dayLengthSec, source: "local" },
+                };
+            }
+
+            async function fetchFromApiV2(dateVal, lat, lng, timeoutMs = 8000) {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), timeoutMs);
 
                 try {
-                    const params = new URLSearchParams({
-                        lat: coords.lat,
-                        lng: coords.lng,
-                        date: dateVal,
-                    });
-
+                    const params = new URLSearchParams({ lat, lng, date: dateVal });
                     const url = `${CONFIG.API.SCHEME}://${CONFIG.API.HOST}${CONFIG.API.PATH}?${params.toString()}`;
-                    const response = await fetch(url);
+                    const response = await fetch(url, { signal: controller.signal });
                     const data = await response.json();
 
                     if (!response.ok) {
                         throw new Error(data.error || `HTTP ${response.status}`);
                     }
 
-                    state.sunData = {
+                    return {
                         tzid: data.tzid,
                         sunStatus: data.sun_status || "normal",
-
                         astroBegin: parseLocalHours(data.astronomical_twilight_begin),
                         nautBegin: parseLocalHours(data.nautical_twilight_begin),
                         civilBegin: parseLocalHours(data.civil_twilight_begin),
@@ -652,20 +862,59 @@
                         civilEnd: parseLocalHours(data.civil_twilight_end),
                         nautEnd: parseLocalHours(data.nautical_twilight_end),
                         astroEnd: parseLocalHours(data.astronomical_twilight_end),
-
                         moonPhase: data.moon_phase || null,
                         moonIllumination: typeof data.moon_illumination === "number" ? data.moon_illumination : null,
                         moonrise: data.moonrise || null,
                         moonset: data.moonset || null,
-
                         raw: data,
                     };
-                    state.lastCacheKey = cacheKey;
+                } finally {
+                    clearTimeout(timer);
+                }
+            }
 
+            async function fetchSunData(force = false) {
+                const coords = getValidatedCoords();
+                if (!coords.isValid) {
+                    DOM.info.textContent = "Введите корректные значения широты (-90..90) и долготы (-180..180)";
+                    return;
+                }
+
+                const todayStr = getTodayDateString();
+                if (!state.isManualDate && DOM.date.value !== todayStr) {
+                    DOM.date.value = todayStr;
+                    state.lastAutoDateStr = todayStr;
+                }
+
+                const dateVal = DOM.date.value || todayStr;
+                const mode = DOM.dataSource ? DOM.dataSource.value : "local";
+                saveSettings();
+
+                const cacheKey = `${mode}_${dateVal}_${coords.lat}_${coords.lng}`;
+                if (!force && state.lastCacheKey === cacheKey && state.sunData) return;
+
+                DOM.info.classList.add("loading");
+
+                try {
+                    if (mode === "local") {
+                        state.sunData = computeLocalAstronomy(dateVal, coords.lat, coords.lng);
+                    } else if (mode === "api") {
+                        state.sunData = await fetchFromApiV2(dateVal, coords.lat, coords.lng, 8000);
+                    } else {
+                        // Режим "auto": пробуем API с коротким таймаутом 2.5 сек, при ошибке — локальный расчёт
+                        try {
+                            state.sunData = await fetchFromApiV2(dateVal, coords.lat, coords.lng, 2500);
+                        } catch (apiErr) {
+                            console.warn("API недоступен, переход на автономный расчёт:", apiErr.message);
+                            state.sunData = computeLocalAstronomy(dateVal, coords.lat, coords.lng);
+                        }
+                    }
+
+                    state.lastCacheKey = cacheKey;
                     renderInfoPanel(state.sunData);
                     drawClock();
                 } catch (err) {
-                    console.error("Ошибка API v2:", err);
+                    console.error("Ошибка получения данных:", err);
                     DOM.info.textContent = `Ошибка загрузки: ${err.message}`;
                 } finally {
                     DOM.info.classList.remove("loading");
@@ -1184,6 +1433,11 @@
                 DOM.moonStyle.addEventListener("change", () => {
                     saveSettings();
                     drawClock();
+                });
+
+                DOM.dataSource.addEventListener("change", () => {
+                    saveSettings();
+                    fetchSunData(true);
                 });
 
                 DOM.geoBtn.addEventListener("click", detectGeolocation);
