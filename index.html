@@ -1,0 +1,1215 @@
+<!doctype html>
+<html lang="ru">
+    <head>
+        <meta charset="UTF-8" />
+        <title>Солнечные Часы (Sunrise-Sunset API v2)</title>
+        <style>
+            :root {
+                --bg-dark: #1e1e24;
+                --panel-bg: #2b2d42;
+                --border-color: #4a4e69;
+                --accent-red: #d90429;
+                --accent-red-hover: #ef233c;
+                --text-main: #f8f9fa;
+                --text-muted: #adb5bd;
+            }
+
+            body {
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+                align-items: center;
+                min-height: 100vh;
+                margin: 0;
+                padding: 16px;
+                box-sizing: border-box;
+                background-color: var(--bg-dark);
+                color: var(--text-main);
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            }
+
+            .main-row {
+                display: flex;
+                flex-direction: row;
+                align-items: center;
+                justify-content: center;
+                gap: 32px;
+                flex-wrap: wrap;
+            }
+
+            canvas {
+                background-color: #ffffff;
+                border-radius: 50%;
+                box-shadow: 0 12px 35px rgba(0, 0, 0, 0.45);
+                width: 600px;
+                max-width: min(92vw, 72vh);
+                height: auto;
+                aspect-ratio: 1 / 1;
+                display: block;
+            }
+
+            #info {
+                width: 370px;
+                max-width: 92vw;
+                font-size: 15px;
+                color: #ced4da;
+                text-align: left;
+                line-height: 1.55;
+                transition: opacity 0.15s ease;
+            }
+
+            #info.loading {
+                opacity: 0.45;
+            }
+
+            .events-list {
+                width: 100%;
+                margin: 8px auto 0;
+            }
+
+            .event-row {
+                display: flex;
+                justify-content: space-between;
+                gap: 16px;
+                padding: 2px 0;
+            }
+
+            .event-name {
+                font-weight: 600;
+            }
+
+            .event-time {
+                font-variant-numeric: tabular-nums;
+                color: var(--text-muted);
+            }
+
+            .moon-summary {
+                display: flex;
+                justify-content: space-between;
+                gap: 16px;
+                align-items: center;
+                margin-top: 6px;
+                padding-top: 6px;
+                border-top: 1px solid rgba(255, 255, 255, 0.12);
+                color: #e9ecef;
+            }
+
+            .controls {
+                margin-top: 14px;
+                padding: 12px 16px;
+                background: var(--panel-bg);
+                border-radius: 10px;
+                box-shadow: 0 4px 15px rgba(0, 0, 0, 0.25);
+                display: flex;
+                flex-wrap: wrap;
+                gap: 14px;
+                align-items: center;
+                justify-content: center;
+                font-size: 13px;
+            }
+
+            .controls label {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                cursor: pointer;
+            }
+
+            .controls input[type="number"],
+            .controls input[type="date"],
+            .controls select {
+                padding: 4px 6px;
+                border: 1px solid var(--border-color);
+                background: var(--bg-dark);
+                color: #ffffff;
+                border-radius: 5px;
+                font-size: 13px;
+            }
+
+            .controls input[type="number"] {
+                width: 82px;
+            }
+
+            .controls button {
+                padding: 5px 12px;
+                border: none;
+                border-radius: 5px;
+                background-color: var(--accent-red);
+                color: #ffffff;
+                font-size: 13px;
+                font-weight: 600;
+                cursor: pointer;
+            }
+
+            .controls button:hover {
+                background-color: var(--accent-red-hover);
+            }
+
+            .controls button.secondary {
+                background-color: var(--border-color);
+                font-weight: 500;
+            }
+
+            .controls button.secondary:hover {
+                background-color: #5c6080;
+            }
+
+            .controls button:disabled {
+                opacity: 0.6;
+                cursor: wait;
+            }
+
+            .attribution {
+                margin-top: 10px;
+                font-size: 11px;
+                color: #8d99ae;
+            }
+
+            .attribution a {
+                color: var(--text-muted);
+            }
+            .hidden {
+                display: none !important;
+            }
+
+            body.clean-view canvas {
+                width: 760px;
+                max-width: min(95vw, 90vh);
+            }
+
+            .view-toggles {
+                position: fixed;
+                top: 12px;
+                right: 12px;
+                z-index: 100;
+                display: flex;
+                gap: 6px;
+            }
+
+            .view-toggles button {
+                padding: 6px 10px;
+                border: 1px solid rgba(255, 255, 255, 0.16);
+                border-radius: 8px;
+                background: rgba(43, 45, 66, 0.85);
+                backdrop-filter: blur(6px);
+                color: #f8f9fa;
+                font-size: 12px;
+                cursor: pointer;
+                transition: background 0.15s ease, opacity 0.15s ease;
+            }
+
+            .view-toggles button:hover {
+                background: #4a4e69;
+            }
+
+            .view-toggles button.active {
+                border-color: #d90429;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="view-toggles">
+            <button id="toggleInfoBtn" type="button" title="Показать/скрыть сводку">Инфо</button>
+            <button id="toggleControlsBtn" type="button" title="Показать/скрыть настройки">Настройки</button>
+        </div>
+        <div class="main-row">
+            <canvas id="clock" width="600" height="600"></canvas>
+            <div id="info">Загрузка данных API v2...</div>
+        </div>
+
+        <div class="controls">
+            <label>
+                <input type="checkbox" id="noonTop" checked />
+                Полдень сверху
+            </label>
+
+            <label>
+                Луна:
+                <select id="moonStyle">
+                    <option value="minimal">Минимализм</option>
+                    <option value="photo" selected>Фото</option>
+                    <option value="none">Скрыть</option>
+                </select>
+            </label>
+
+            <label>
+                Широта:
+                <input type="number" id="latInput" step="1.0" value="60" />
+            </label>
+
+            <label>
+                Долгота:
+                <input type="number" id="lngInput" step="1.0" value="30" />
+            </label>
+
+            <label>
+                Дата:
+                <input type="date" id="dateInput" />
+            </label>
+
+            <button id="geoBtn" class="secondary" type="button" title="Определить координаты через браузер">
+                Мои координаты
+            </button>
+            <button id="applyBtn" type="button">Обновить</button>
+        </div>
+
+        <div class="attribution">
+            Данные о солнце и луне:
+            <a href="https://sunrise-sunset.org" target="_blank" rel="noopener">Sunrise-Sunset.org API v2</a>
+        </div>
+
+        <script>
+            const CONFIG = {
+                STORAGE_KEY: "analog_clock_24h_settings_v2",
+                LEGACY_STORAGE_KEY: "analog_clock_24h_settings_v1",
+                DEFAULT_LAT: 60,
+                DEFAULT_LNG: 30,
+                REFRESH_INTERVAL_MS: 6000,
+                MOON_IMG_OFFSET_DEG: 0,
+                STAR_COUNT: 600,
+                STAR_SEED: 4242,
+                API: {
+                    SCHEME: "https",
+                    HOST: "api.sunrise-sunset.org",
+                    PATH: "/v2",
+                },
+                MOON_IMG: {
+                    SCHEME: "https",
+                    HOST: "assets.science.nasa.gov",
+                    PATH: "/content/dam/science/cds/svs/a000000/a004800/a004874/phase_full-3492_print.jpg",
+                },
+            };
+
+            const LABELS = {
+                SUN_STATUS: {
+                    normal: "Обычный день",
+                    polar_day: "Полярный день",
+                    polar_night: "Полярная ночь",
+                    white_nights: "Белые ночи",
+                    continuous_twilight: "Непрерывные сумерки",
+                    midnight_sun: "Полярный день",
+                },
+                MOON_PHASE: {
+                    "New Moon": "Новолуние",
+                    "Waxing Crescent": "Растущий серп",
+                    "First Quarter": "Первая четверть",
+                    "Waxing Gibbous": "Растущая Луна",
+                    "Full Moon": "Полнолуние",
+                    "Waning Gibbous": "Убывающая Луна",
+                    "Last Quarter": "Последняя четверть",
+                    "Waning Crescent": "Убывающий серп",
+                },
+            };
+
+            const DOM = {
+                canvas: document.getElementById("clock"),
+                info: document.getElementById("info"),
+                noonTop: document.getElementById("noonTop"),
+                moonStyle: document.getElementById("moonStyle"),
+                lat: document.getElementById("latInput"),
+                lng: document.getElementById("lngInput"),
+                date: document.getElementById("dateInput"),
+                geoBtn: document.getElementById("geoBtn"),
+                applyBtn: document.getElementById("applyBtn"),
+                controls: document.querySelector(".controls"),
+                attribution: document.querySelector(".attribution"),
+                toggleInfoBtn: document.getElementById("toggleInfoBtn"),
+                toggleControlsBtn: document.getElementById("toggleControlsBtn"),
+            };
+
+            const ctx = DOM.canvas.getContext("2d");
+            const radius = DOM.canvas.height / 2;
+            ctx.translate(radius, radius);
+
+            const state = {
+                sunData: null,
+                lastCacheKey: null,
+                moonImgReady: false,
+                isManualDate: false,
+                lastAutoDateStr: "",
+            };
+
+            function applyPanelVisibility(showInfo, showControls) {
+                DOM.info.classList.toggle("hidden", !showInfo);
+                DOM.controls.classList.toggle("hidden", !showControls);
+                DOM.attribution.classList.toggle("hidden", !showControls);
+
+                DOM.toggleInfoBtn.classList.toggle("active", showInfo);
+                DOM.toggleControlsBtn.classList.toggle("active", showControls);
+
+                document.body.classList.toggle("clean-view", !showInfo && !showControls);
+
+                try {
+                    localStorage.setItem("clock_panels_v1", JSON.stringify({ showInfo, showControls }));
+                } catch (e) {}
+            }
+
+            function initPanelToggles() {
+                const isDesktop = window.innerWidth > 768;
+                let showInfo = isDesktop;
+                let showControls = isDesktop;
+
+                try {
+                    const saved = JSON.parse(localStorage.getItem("clock_panels_v1"));
+                    if (saved && typeof saved.showInfo === "boolean") showInfo = saved.showInfo;
+                    if (saved && typeof saved.showControls === "boolean") showControls = saved.showControls;
+                } catch (e) {}
+
+                applyPanelVisibility(showInfo, showControls);
+
+                DOM.toggleInfoBtn.addEventListener("click", () => {
+                    showInfo = !showInfo;
+                    applyPanelVisibility(showInfo, showControls);
+                });
+
+                DOM.toggleControlsBtn.addEventListener("click", () => {
+                    showControls = !showControls;
+                    applyPanelVisibility(showInfo, showControls);
+                });
+            }
+            
+            // Загрузка текстуры Луны
+            const moonImg = new Image();
+            moonImg.onload = () => {
+                state.moonImgReady = true;
+                drawClock();
+            };
+            moonImg.onerror = () => {
+                console.warn("Не удалось загрузить текстуру Луны — используется fallback");
+            };
+            moonImg.src = `${CONFIG.MOON_IMG.SCHEME}://${CONFIG.MOON_IMG.HOST}${CONFIG.MOON_IMG.PATH}`;
+
+            // --- Утилиты времени и форматирования ---
+
+            function getTodayDateString(date = new Date()) {
+                const y = date.getFullYear();
+                const m = String(date.getMonth() + 1).padStart(2, "0");
+                const d = String(date.getDate()).padStart(2, "0");
+                return `${y}-${m}-${d}`;
+            }
+
+            function parseLocalHours(isoStr) {
+                if (!isoStr || typeof isoStr !== "string") return null;
+                const match = isoStr.match(/T(\d{2}):(\d{2}):(\d{2})/);
+                if (!match) return null;
+                return Number(match[1]) + Number(match[2]) / 60 + Number(match[3]) / 3600;
+            }
+
+            function formatIsoTime(isoStr) {
+                if (!isoStr) return "—";
+                const match = isoStr.match(/T(\d{2}:\d{2})/);
+                return match ? match[1] : "—";
+            }
+
+            function formatDayLength(seconds) {
+                if (typeof seconds !== "number" || Number.isNaN(seconds)) return "—";
+                const totalMinutes = Math.round(seconds / 60);
+                const hours = Math.floor(totalMinutes / 60);
+                const minutes = totalMinutes % 60;
+                return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+            }
+
+            function formatDecimalHours(hFloat) {
+                const totalMins = Math.round(hFloat * 60);
+                const hh = Math.floor(totalMins / 60) % 24;
+                const mm = totalMins % 60;
+                return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+            }
+
+            function hoursToAngle(hours24) {
+                let angle = (hours24 * Math.PI) / 12;
+                if (DOM.noonTop.checked) {
+                    angle = (angle + Math.PI) % (2 * Math.PI);
+                }
+                return angle;
+            }
+
+            function getValidatedCoords() {
+                const rawLat = parseFloat(DOM.lat.value);
+                const rawLng = parseFloat(DOM.lng.value);
+                const isValid =
+                    !Number.isNaN(rawLat) &&
+                    !Number.isNaN(rawLng) &&
+                    rawLat >= -90 &&
+                    rawLat <= 90 &&
+                    rawLng >= -180 &&
+                    rawLng <= 180;
+
+                return {
+                    isValid,
+                    lat: Number.isNaN(rawLat) ? CONFIG.DEFAULT_LAT : Math.max(-90, Math.min(90, rawLat)),
+                    lng: Number.isNaN(rawLng) ? CONFIG.DEFAULT_LNG : Math.max(-180, Math.min(180, rawLng)),
+                };
+            }
+
+            // --- Хранение настроек ---
+
+            function loadSettings() {
+                try {
+                    const raw =
+                        localStorage.getItem(CONFIG.STORAGE_KEY) ||
+                        localStorage.getItem(CONFIG.LEGACY_STORAGE_KEY);
+                    if (!raw) return;
+                    const saved = JSON.parse(raw);
+
+                    if (typeof saved.lat === "number" && !Number.isNaN(saved.lat)) DOM.lat.value = saved.lat;
+                    if (typeof saved.lng === "number" && !Number.isNaN(saved.lng)) DOM.lng.value = saved.lng;
+                    if (typeof saved.noonTop === "boolean") DOM.noonTop.checked = saved.noonTop;
+                    if (typeof saved.moonStyle === "string") DOM.moonStyle.value = saved.moonStyle;
+                } catch (e) {
+                    console.warn("Ошибка чтения настроек:", e);
+                }
+            }
+
+            function saveSettings() {
+                try {
+                    const { lat, lng } = getValidatedCoords();
+                    const data = {
+                        lat,
+                        lng,
+                        noonTop: DOM.noonTop.checked,
+                        moonStyle: DOM.moonStyle.value,
+                    };
+                    localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(data));
+                } catch (e) {
+                    console.warn("Ошибка сохранения настроек:", e);
+                }
+            }
+
+            // --- Локальное время выбранного города ---
+
+            function getTargetLocationNow() {
+                const now = new Date();
+                const tzid = state.sunData?.tzid;
+                if (tzid) {
+                    try {
+                        const parts = new Intl.DateTimeFormat("en-GB", {
+                            timeZone: tzid,
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            second: "2-digit",
+                            hour12: false,
+                        }).formatToParts(now);
+
+                        const getPart = (type) => Number(parts.find((p) => p.type === type).value);
+                        return {
+                            hours: getPart("hour") % 24,
+                            minutes: getPart("minute"),
+                            seconds: getPart("second"),
+                        };
+                    } catch (e) {}
+                }
+                return {
+                    hours: now.getHours(),
+                    minutes: now.getMinutes(),
+                    seconds: now.getSeconds(),
+                };
+            }
+
+            function getTargetLocationDate() {
+                const now = new Date();
+                const dateVal = DOM.date.value;
+                if (!dateVal) return now;
+
+                const locTime = getTargetLocationNow();
+                const [year, month, day] = dateVal.split("-").map(Number);
+
+                if (state.sunData?.tzid) {
+                    try {
+                        const utcNow = Date.UTC(
+                            now.getUTCFullYear(),
+                            now.getUTCMonth(),
+                            now.getUTCDate(),
+                            now.getUTCHours(),
+                            now.getUTCMinutes(),
+                            now.getUTCSeconds()
+                        );
+                        const cityNow = Date.UTC(
+                            now.getUTCFullYear(),
+                            now.getUTCMonth(),
+                            now.getUTCDate(),
+                            locTime.hours,
+                            locTime.minutes,
+                            locTime.seconds
+                        );
+
+                        let offsetMs = cityNow - utcNow;
+                        if (offsetMs > 12 * 3600000) offsetMs -= 24 * 3600000;
+                        if (offsetMs < -12 * 3600000) offsetMs += 24 * 3600000;
+
+                        return new Date(
+                            Date.UTC(year, month - 1, day, locTime.hours, locTime.minutes, locTime.seconds) - offsetMs
+                        );
+                    } catch (e) {}
+                }
+
+                return new Date(year, month - 1, day, locTime.hours, locTime.minutes, locTime.seconds);
+            }
+
+            // --- Запрос к API и рендер инфо-панели ---
+
+            function renderInfoPanel(sunData) {
+                const statusText = LABELS.SUN_STATUS[sunData.sunStatus] || sunData.sunStatus;
+                const dayLengthText = formatDayLength(sunData.raw.day_length);
+
+                const events = [
+                    { h: sunData.astroBegin, text: "Астрономические сумерки" },
+                    { h: sunData.nautBegin, text: "Навигационные сумерки" },
+                    { h: sunData.civilBegin, text: "Гражданские сумерки (синий час)" },
+                    { h: sunData.goldenMorningBegin, text: "Утренний золотой час (начало)" },
+                    { h: sunData.sunrise, text: "Восход" },
+                    { h: sunData.goldenMorningEnd, text: "Утренний золотой час (конец)" },
+                    { h: sunData.goldenEveningBegin, text: "Вечерний золотой час" },
+                    { h: sunData.sunset, text: "Закат" },
+                    { h: sunData.blueEveningBegin, text: "Вечерний синий час (Гражданские сумерки)" },
+                    { h: sunData.civilEnd, text: "Навигационные сумерки" },
+                    { h: sunData.nautEnd, text: "Астрономические сумерки" },
+                    { h: sunData.astroEnd, text: "Астрономические сумерки (конец)" },
+                ]
+                    .filter((e) => e.h !== null && !Number.isNaN(e.h))
+                    .sort((a, b) => a.h - b.h);
+
+                const eventsHtml = events
+                    .map(
+                        (e) =>
+                            `<div class="event-row"><span class="event-name">${e.text}</span><span class="event-time">${formatDecimalHours(e.h)}</span></div>`
+                    )
+                    .join("");
+
+                let moonInfoHtml = "";
+                if (sunData.moonPhase) {
+                    const phaseRu = LABELS.MOON_PHASE[sunData.moonPhase] || sunData.moonPhase;
+                    const illumStr =
+                        sunData.moonIllumination !== null ? ` (${Math.round(sunData.moonIllumination)}%)` : "";
+                    const riseStr = formatIsoTime(sunData.moonrise);
+                    const setStr = formatIsoTime(sunData.moonset);
+
+                    //moonInfoHtml = `<div class="moon-summary">Луна: <b>${phaseRu}${illumStr}</b><br/>Восход Луны: <b>${riseStr}</b> • Закат Луны: <b>${setStr}</b></div>`;
+                    moonInfoHtml = `<div class="moon-summary">Луна: <b>${phaseRu}${illumStr}</b></div>`+
+                     `<div class="event-row"><span class="event-name">Восход:</span><span class="event-time"><b>${riseStr}</b></span>•`+
+                     `<span class="event-name">Закат:</span><span class="event-time"><b>${setStr}</b></span></div>` +
+                     `<div class="moon-summary"></div>`;
+                }
+
+                DOM.info.innerHTML =
+                    `<div class="moon-summary"><span><b>${sunData.tzid}</b></span> • <span>${statusText}</span></div>` +
+                    `<div class="moon-summary"><span>Долгота дня:</span><span><b>${dayLengthText}</b></span></div>` +
+                    `<div class="events-list">${eventsHtml || "Нет событий для выбранных суток"}</div>` +
+                    moonInfoHtml;
+            }
+
+            async function fetchSunData(force = false) {
+                const coords = getValidatedCoords();
+                if (!coords.isValid) {
+                    DOM.info.textContent = "Введите корректные значения широты (-90..90) и долготы (-180..180)";
+                    return;
+                }
+
+                // Автоматический переход на новые сутки, если дата не зафиксирована вручную
+                const todayStr = getTodayDateString();
+                if (!state.isManualDate && DOM.date.value !== todayStr) {
+                    DOM.date.value = todayStr;
+                    state.lastAutoDateStr = todayStr;
+                }
+
+                const dateVal = DOM.date.value || todayStr;
+                saveSettings();
+
+                const cacheKey = `${dateVal}_${coords.lat}_${coords.lng}`;
+                if (!force && state.lastCacheKey === cacheKey && state.sunData) return;
+
+                DOM.info.classList.add("loading");
+
+                try {
+                    const params = new URLSearchParams({
+                        lat: coords.lat,
+                        lng: coords.lng,
+                        date: dateVal,
+                    });
+
+                    const url = `${CONFIG.API.SCHEME}://${CONFIG.API.HOST}${CONFIG.API.PATH}?${params.toString()}`;
+                    const response = await fetch(url);
+                    const data = await response.json();
+
+                    if (!response.ok) {
+                        throw new Error(data.error || `HTTP ${response.status}`);
+                    }
+
+                    state.sunData = {
+                        tzid: data.tzid,
+                        sunStatus: data.sun_status || "normal",
+
+                        astroBegin: parseLocalHours(data.astronomical_twilight_begin),
+                        nautBegin: parseLocalHours(data.nautical_twilight_begin),
+                        civilBegin: parseLocalHours(data.civil_twilight_begin),
+                        goldenMorningBegin: parseLocalHours(data.golden_hour?.morning?.begin),
+                        sunrise: parseLocalHours(data.sunrise),
+                        goldenMorningEnd: parseLocalHours(data.golden_hour?.morning?.end),
+                        goldenEveningBegin: parseLocalHours(data.golden_hour?.evening?.begin),
+                        sunset: parseLocalHours(data.sunset),
+                        blueEveningBegin: parseLocalHours(data.blue_hour?.evening?.begin),
+                        civilEnd: parseLocalHours(data.civil_twilight_end),
+                        nautEnd: parseLocalHours(data.nautical_twilight_end),
+                        astroEnd: parseLocalHours(data.astronomical_twilight_end),
+
+                        moonPhase: data.moon_phase || null,
+                        moonIllumination: typeof data.moon_illumination === "number" ? data.moon_illumination : null,
+                        moonrise: data.moonrise || null,
+                        moonset: data.moonset || null,
+
+                        raw: data,
+                    };
+                    state.lastCacheKey = cacheKey;
+
+                    renderInfoPanel(state.sunData);
+                    drawClock();
+                } catch (err) {
+                    console.error("Ошибка API v2:", err);
+                    DOM.info.textContent = `Ошибка загрузки: ${err.message}`;
+                } finally {
+                    DOM.info.classList.remove("loading");
+                }
+            }
+
+            function detectGeolocation() {
+                if (!("geolocation" in navigator)) {
+                    DOM.info.textContent = "Геолокация не поддерживается вашим браузером";
+                    return;
+                }
+
+                DOM.geoBtn.disabled = true;
+                const originalText = DOM.geoBtn.textContent;
+                DOM.geoBtn.textContent = "Определяю...";
+
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        DOM.lat.value = pos.coords.latitude.toFixed(4);
+                        DOM.lng.value = pos.coords.longitude.toFixed(4);
+                        DOM.geoBtn.disabled = false;
+                        DOM.geoBtn.textContent = originalText;
+                        fetchSunData(true);
+                    },
+                    (err) => {
+                        DOM.geoBtn.disabled = false;
+                        DOM.geoBtn.textContent = originalText;
+                        const reasons = {
+                            1: "доступ к геолокации запрещён в настройках браузера",
+                            2: "не удалось определить координаты",
+                            3: "превышено время ожидания ответа",
+                        };
+                        DOM.info.textContent = `Не удалось получить координаты: ${reasons[err.code] || err.message}`;
+                    },
+                    { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
+                );
+            }
+
+            // --- Астрономия и отрисовка Луны ---
+
+            function getMoonOrientation(date, latDeg, lonDeg) {
+                const rad = Math.PI / 180;
+                const lat = latDeg * rad;
+                const d = date.getTime() / 86400000 - 10957.5;
+
+                // Координаты Солнца
+                const gSun = (357.529 + 0.98560028 * d) * rad;
+                const qSun = (280.459 + 0.98564736 * d) * rad;
+                const lSun = qSun + (1.915 * Math.sin(gSun) + 0.02 * Math.sin(2 * gSun)) * rad;
+                const eps = (23.439 - 0.00000036 * d) * rad;
+
+                const raSun = Math.atan2(Math.cos(eps) * Math.sin(lSun), Math.cos(lSun));
+                const decSun = Math.asin(Math.sin(eps) * Math.sin(lSun));
+
+                // Координаты Луны
+                const lMoon = (218.316 + 13.176396 * d) * rad;
+                const mMoon = (134.963 + 13.064993 * d) * rad;
+                const fMoon = (93.272 + 13.22935 * d) * rad;
+
+                const lonMoon = lMoon + 6.289 * Math.sin(mMoon) * rad;
+                const latMoon = 5.128 * Math.sin(fMoon) * rad;
+
+                const raMoon = Math.atan2(
+                    Math.sin(lonMoon) * Math.cos(eps) - Math.tan(latMoon) * Math.sin(eps),
+                    Math.cos(lonMoon)
+                );
+                const decMoon = Math.asin(
+                    Math.sin(latMoon) * Math.cos(eps) + Math.cos(latMoon) * Math.sin(eps) * Math.sin(lonMoon)
+                );
+
+                // Местное звёздное время и часовой угол Луны
+                const gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+                const lst = (gmst * 15 + lonDeg) * rad;
+                const H = lst - raMoon;
+
+                // Параллактический угол q
+                const q = Math.atan2(
+                    Math.sin(H),
+                    Math.tan(lat) * Math.cos(decMoon) - Math.sin(decMoon) * Math.cos(H)
+                );
+
+                // Позиционный угол яркого края θ
+                const dRA = raSun - raMoon;
+                const theta = Math.atan2(
+                    Math.cos(decSun) * Math.sin(dRA),
+                    Math.sin(decSun) * Math.cos(decMoon) - Math.cos(decSun) * Math.sin(decMoon) * Math.cos(dRA)
+                );
+                
+/* первое
+                const chi = theta - q;
+                const imgOffsetRad = (CONFIG.MOON_IMG_OFFSET_DEG * Math.PI) / 180;
+
+                return {
+                    discRotationRad: -q + imgOffsetRad,
+                    terminatorRotationRad: -chi - Math.PI / 2,
+                };
+*/       
+/*поправка
+                const chi = q + theta; // было: theta - q
+                const imgOffsetRad = (CONFIG.MOON_IMG_OFFSET_DEG * Math.PI) / 180;
+
+                return {
+                    discRotationRad: q + imgOffsetRad, // было: -q + imgOffsetRad
+                    terminatorRotationRad: -chi - Math.PI / 2,
+                };
+*/
+                const imgOffsetRad = (CONFIG.MOON_IMG_OFFSET_DEG * Math.PI) / 180;
+
+                return {
+                    discRotationRad: q + imgOffsetRad,
+                    terminatorRotationRad: q - theta - Math.PI / 2,
+                };
+            }
+
+            function drawMoonPhase(illuminationPct, styleMode, latitude, longitude, currentDate) {
+                const moonR = radius * 0.4;
+                const k = Math.max(0, Math.min(1, illuminationPct / 100));
+                const { discRotationRad, terminatorRotationRad } = getMoonOrientation(
+                    currentDate,
+                    latitude,
+                    longitude
+                );
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(0, 0, moonR, 0, 2 * Math.PI);
+                ctx.clip();
+
+                if (styleMode === "minimal") {
+                    ctx.save();
+                    ctx.rotate(terminatorRotationRad);
+
+                    ctx.fillStyle = "#2e3138";
+                    ctx.fillRect(-moonR, -moonR, moonR * 2, moonR * 2);
+
+                    if (k > 0.005) {
+                        const rx = moonR * Math.abs(1 - 2 * k);
+                        ctx.fillStyle = "#f4efdc";
+                        ctx.beginPath();
+                        ctx.arc(0, 0, moonR, -Math.PI / 2, Math.PI / 2, false);
+                        ctx.ellipse(0, 0, rx, moonR, 0, Math.PI / 2, -Math.PI / 2, k < 0.5);
+                        ctx.closePath();
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                } else {
+                    // 1. Текстура Луны
+                    ctx.save();
+                    ctx.rotate(discRotationRad);
+                    if (state.moonImgReady) {
+                        ctx.drawImage(moonImg, -moonR, -moonR, moonR * 2, moonR * 2);
+                    } else {
+                        ctx.fillStyle = "#3a3d4a";
+                        ctx.fillRect(-moonR, -moonR, moonR * 2, moonR * 2);
+                    }
+                    ctx.restore();
+
+                    // 2. Терминатор и затухание освещённости
+                    if (k < 0.995) {
+                        const rx = moonR * Math.abs(1 - 2 * k);
+                        const blurPx = Math.max(1.5, moonR * 0.065 * Math.sin(Math.PI * k));
+
+                        ctx.save();
+                        ctx.rotate(terminatorRotationRad);
+
+                        const sunGrad = ctx.createLinearGradient(moonR, 0, -moonR, 0);
+                        const termPos = Math.max(0.05, Math.min(0.95, k));
+                        sunGrad.addColorStop(0, "rgba(255, 252, 245, 0.06)");
+                        sunGrad.addColorStop(Math.max(0, termPos - 0.18), "rgba(10, 12, 18, 0.0)");
+                        sunGrad.addColorStop(termPos, "rgba(10, 12, 18, 0.45)");
+                        sunGrad.addColorStop(1, "rgba(10, 12, 18, 0.65)");
+                        ctx.fillStyle = sunGrad;
+                        ctx.fillRect(-moonR, -moonR, moonR * 2, moonR * 2);
+
+                        ctx.save();
+                        ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
+                        ctx.beginPath();
+                        const pad = blurPx * 2.5;
+                        ctx.arc(0, 0, moonR + pad, 0, 2 * Math.PI);
+                        ctx.arc(0, 0, moonR, -Math.PI / 2, Math.PI / 2, false);
+                        ctx.ellipse(0, 0, rx, moonR, 0, Math.PI / 2, -Math.PI / 2, k < 0.5);
+                        ctx.closePath();
+                        ctx.fillStyle = "rgba(8, 10, 16, 0.91)";
+                        ctx.fill("evenodd");
+                        ctx.restore();
+
+                        ctx.restore();
+                    }
+                }
+
+                // 3. Лимбовое затемнение (объём)
+                ctx.save();
+                ctx.rotate(terminatorRotationRad);
+                const shade = ctx.createRadialGradient(-moonR * 0.25, -moonR * 0.25, moonR * 0.2, 0, 0, moonR);
+                shade.addColorStop(0, "rgba(255, 255, 255, 0)");
+                shade.addColorStop(0.7, "rgba(20, 24, 40, 0.10)");
+                shade.addColorStop(1, "rgba(12, 16, 32, 0.42)");
+                ctx.fillStyle = shade;
+                ctx.fillRect(-moonR, -moonR, moonR * 2, moonR * 2);
+                ctx.restore();
+
+                ctx.restore();
+
+                // Контур диска Луны
+                ctx.beginPath();
+                ctx.arc(0, 0, moonR, 0, 2 * Math.PI);
+                ctx.lineWidth = 1;
+                ctx.strokeStyle = "rgba(74, 78, 105, 0.55)";
+                ctx.stroke();
+            }
+
+            // --- Отрисовка циферблата ---
+
+            function drawStars(innerR) {
+                let seed = CONFIG.STAR_SEED;
+                const rand = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+                const rMax = innerR * 0.9;
+
+                for (let i = 0; i < CONFIG.STAR_COUNT; i++) {
+                    const ang = rand() * Math.PI * 2;
+                    const rad = Math.sqrt(rand()) * rMax;
+                    const x = Math.cos(ang) * rad;
+                    const y = Math.sin(ang) * rad;
+
+                    const r = rand() < 0.75 ? 0.5 + rand() * 0.7 : 1.0 + rand() * 1.2;
+                    const alpha = 0.35 + rand() * 0.55;
+
+                    const tintRoll = rand();
+                    let color = `rgba(255, 255, 255, ${alpha})`;
+                    if (tintRoll < 0.15) color = `rgba(180, 200, 255, ${alpha})`;
+                    else if (tintRoll < 0.4) color = `rgba(255, 250, 180, ${alpha})`;
+
+                    ctx.fillStyle = color;
+                    ctx.beginPath();
+                    ctx.arc(x, y, r, 0, 2 * Math.PI);
+                    ctx.fill();
+
+                    if (r > 1.5) {
+                        const glowR = r * 3.5;
+                        const g = ctx.createRadialGradient(x, y, 0, x, y, glowR);
+                        g.addColorStop(0, `rgba(255, 255, 255, ${alpha * 0.35})`);
+                        g.addColorStop(1, "rgba(255, 255, 255, 0)");
+                        ctx.fillStyle = g;
+                        ctx.beginPath();
+                        ctx.arc(x, y, glowR, 0, 2 * Math.PI);
+                        ctx.fill();
+                    }
+                }
+            }
+
+            function isDarkHour(h) {
+                const sd = state.sunData;
+                if (!sd) return false;
+                if (sd.sunStatus === "polar_night") return true;
+                if (sd.sunStatus === "midnight_sun" || sd.sunStatus === "polar_day") return false;
+                if (sd.sunrise === null || sd.sunset === null) return false;
+
+                return sd.sunrise < sd.sunset
+                    ? h < sd.sunrise - 0.4 || h > sd.sunset + 0.4
+                    : h > sd.sunset + 0.4 && h < sd.sunrise - 0.4;
+            }
+
+            function drawSkyGradientRing(outerR) {
+                const sd = state.sunData;
+                if (!sd) return;
+
+                const fillSolidRing = (color) => {
+                    ctx.beginPath();
+                    ctx.arc(0, 0, outerR, 0, 2 * Math.PI);
+                    ctx.fillStyle = color;
+                    ctx.fill();
+                };
+
+                if (sd.sunStatus === "midnight_sun" || sd.sunStatus === "polar_day") {
+                    fillSolidRing("#fff8e7");
+                    return;
+                }
+                if (sd.sunStatus === "polar_night" && !sd.civilBegin && !sd.nautBegin) {
+                    fillSolidRing("#0d1b2a");
+                    return;
+                }
+
+                const rawEvents = [
+                    { h: sd.astroBegin, color: "#1b263b" },
+                    { h: sd.nautBegin, color: "#2b4162" },
+                    { h: sd.civilBegin, color: "#4f759b" },
+                    { h: sd.goldenMorningBegin, color: "#d88c70" },
+                    { h: sd.sunrise, color: "#f4a261" },
+                    { h: sd.goldenMorningEnd, color: "#ffe6a7" },
+                    { h: sd.goldenEveningBegin, color: "#ffe6a7" },
+                    { h: sd.sunset, color: "#f4a261" },
+                    { h: sd.blueEveningBegin, color: "#5c80bc" },
+                    { h: sd.civilEnd, color: "#3a6ea5" },
+                    { h: sd.nautEnd, color: "#2b4162" },
+                    { h: sd.astroEnd, color: "#1b263b" },
+                ].filter((e) => e.h !== null && !Number.isNaN(e.h));
+
+                if (rawEvents.length < 2) {
+                    fillSolidRing("#1b263b");
+                    return;
+                }
+
+                rawEvents.sort((a, b) => a.h - b.h);
+                const lastEvent = rawEvents[rawEvents.length - 1];
+                const midnightColor =
+                    lastEvent.h === sd.astroEnd || !sd.astroEnd
+                        ? sd.astroEnd
+                            ? "#0d1b2a"
+                            : lastEvent.color
+                        : "#0d1b2a";
+
+                const startAngle = hoursToAngle(0) - Math.PI / 2;
+                const grad = ctx.createConicGradient(startAngle, 0, 0);
+                grad.addColorStop(0, midnightColor);
+
+                rawEvents.forEach((ev) => {
+                    const pos = Math.max(0.001, Math.min(0.999, ev.h / 24));
+                    grad.addColorStop(pos, ev.color);
+
+                    if (
+                        ev.h === sd.goldenMorningEnd &&
+                        sd.goldenEveningBegin &&
+                        sd.goldenEveningBegin > ev.h
+                    ) {
+                        const dayGap = sd.goldenEveningBegin - ev.h;
+                        const fadeBuffer = Math.min(0.45, dayGap * 0.4);
+                        const dayStart = Math.min(0.999, (ev.h + fadeBuffer) / 24);
+                        const dayEnd = Math.max(dayStart, (sd.goldenEveningBegin - fadeBuffer) / 24);
+                        grad.addColorStop(dayStart, "#fff8e7");
+                        grad.addColorStop(dayEnd, "#fff8e7");
+                    }
+
+                    if (ev.h === sd.astroEnd) {
+                        const nightStart = Math.min(0.999, (ev.h + 0.35) / 24);
+                        grad.addColorStop(nightStart, "#0d1b2a");
+                    }
+                });
+
+                if (sd.astroBegin && sd.astroBegin > 0.35) {
+                    grad.addColorStop(Math.max(0.001, (sd.astroBegin - 0.35) / 24), "#0d1b2a");
+                }
+                grad.addColorStop(1, midnightColor);
+
+                fillSolidRing(grad);
+            }
+
+            function drawOuter24Bezel() {
+                const outerR = radius * 0.96;
+
+                ctx.beginPath();
+                ctx.arc(0, 0, outerR, 0, 2 * Math.PI);
+                ctx.fillStyle = "#fff8e7";
+                ctx.fill();
+
+                if (state.sunData) {
+                    drawSkyGradientRing(outerR);
+                }
+
+                ctx.beginPath();
+                ctx.arc(0, 0, outerR, 0, 2 * Math.PI);
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = "#2b2d42";
+                ctx.stroke();
+
+                const offset = DOM.noonTop.checked ? Math.PI : 0;
+                ctx.font = `bold ${Math.round(radius * 0.068)}px sans-serif`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+
+                for (let h = 0; h < 24; h++) {
+                    const angle = (h * Math.PI) / 12 + offset;
+
+                    ctx.save();
+                    ctx.rotate(angle);
+                    ctx.beginPath();
+                    ctx.lineWidth = h % 6 === 0 ? 2.5 : 1.5;
+                    ctx.strokeStyle = "rgba(130, 130, 140, 0.85)";
+                    ctx.moveTo(0, -outerR);
+                    ctx.lineTo(0, -radius * 0.9);
+                    ctx.stroke();
+                    ctx.restore();
+
+                    const textR = radius * 0.81;
+                    const x = Math.sin(angle) * textR;
+                    const y = -Math.cos(angle) * textR;
+                    ctx.fillStyle = isDarkHour(h) ? "#f8f9fa" : "#2b2d42";
+                    ctx.fillText(String(h), x, y);
+                }
+            }
+
+            function drawInnerMinuteBezel(rotationAngle) {
+                const innerR = radius * 0.68;
+
+                // 1. Фон и неподвижные звёзды
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(0, 0, innerR, 0, 2 * Math.PI);
+                ctx.fillStyle = "#1E1E24";
+                ctx.fill();
+                ctx.clip();
+                drawStars(innerR);
+                ctx.restore();
+
+                // 2. Ободок внутреннего диска
+                ctx.beginPath();
+                ctx.arc(0, 0, innerR, 0, 2 * Math.PI);
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = "#8d99ae";
+                ctx.stroke();
+
+                // 3. Вращающийся минутный безель
+                ctx.save();
+                ctx.rotate(rotationAngle);
+                ctx.font = `bold ${Math.round(radius * 0.06)}px sans-serif`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+
+                for (let m = 0; m < 60; m++) {
+                    const angle = (m * Math.PI) / 30;
+                    const isMajor = m % 5 === 0;
+
+                    ctx.save();
+                    ctx.rotate(angle);
+                    ctx.beginPath();
+                    ctx.lineWidth = isMajor ? 2 : 1;
+                    ctx.strokeStyle = isMajor ? "#FF0000" : "#FFFFFF";
+                    ctx.moveTo(0, -innerR);
+                    ctx.lineTo(0, -radius * (isMajor ? 0.6 : 0.64));
+                    ctx.stroke();
+
+                    if (isMajor) {
+                        ctx.translate(0, -radius * 0.51);
+                        ctx.rotate(-angle - rotationAngle);
+                        ctx.fillStyle = m === 0 ? "#FF0000" : "#ffffff";
+                        ctx.fillText(String(m), 0, 0);
+                    }
+                    ctx.restore();
+                }
+                ctx.restore();
+            }
+
+            function drawSingleHand(angle) {
+                ctx.save();
+                ctx.rotate(angle);
+
+                ctx.beginPath();
+                ctx.moveTo(-4, radius * 0.15);
+                ctx.lineTo(-1.5, -radius * 0.89);
+                ctx.lineTo(0, -radius * 0.94);
+                ctx.lineTo(1.5, -radius * 0.89);
+                ctx.lineTo(4, radius * 0.15);
+                ctx.closePath();
+                ctx.fillStyle = "#d90429";
+                ctx.fill();
+
+                ctx.beginPath();
+                //ctx.arc(0, 0, radius * 0.045, 0, 2 * Math.PI);
+                ctx.arc(0, 0, radius * 0.03, 0, 2 * Math.PI);
+                ctx.fillStyle = "#2b2d42";
+                ctx.fill();
+
+                ctx.beginPath();
+                //ctx.arc(0, 0, radius * 0.02, 0, 2 * Math.PI);
+                ctx.arc(0, 0, radius * 0.01, 0, 2 * Math.PI);
+                ctx.fillStyle = "#ffffff";
+                ctx.fill();
+
+                ctx.restore();
+            }
+
+            function drawClock() {
+                ctx.clearRect(-radius, -radius, DOM.canvas.width, DOM.canvas.height);
+
+                const locTime = getTargetLocationNow();
+                const exactMinutes = locTime.minutes + locTime.seconds / 60;
+                const hours24 = locTime.hours + exactMinutes / 60;
+                const handAngle = hoursToAngle(hours24);
+                const innerBezelAngle = handAngle - (exactMinutes * Math.PI) / 30;
+
+                drawOuter24Bezel();
+                drawInnerMinuteBezel(innerBezelAngle);
+
+                if (
+                    state.sunData &&
+                    state.sunData.moonIllumination !== null &&
+                    DOM.moonStyle.value !== "none"
+                ) {
+                    const { lat, lng } = getValidatedCoords();
+                    const targetDate = getTargetLocationDate();
+                    drawMoonPhase(
+                        state.sunData.moonIllumination,
+                        DOM.moonStyle.value,
+                        lat,
+                        lng,
+                        targetDate
+                    );
+                }
+
+                drawSingleHand(handAngle);
+            }
+
+            // --- Инициализация и обработчики событий ---
+
+            function init() {
+                loadSettings();
+
+                const todayStr = getTodayDateString();
+                DOM.date.value = todayStr;
+                state.lastAutoDateStr = todayStr;
+
+                DOM.noonTop.addEventListener("change", () => {
+                    saveSettings();
+                    drawClock();
+                });
+
+                DOM.moonStyle.addEventListener("change", () => {
+                    saveSettings();
+                    drawClock();
+                });
+
+                DOM.geoBtn.addEventListener("click", detectGeolocation);
+                DOM.applyBtn.addEventListener("click", () => fetchSunData(true));
+
+                [DOM.lat, DOM.lng, DOM.date].forEach((el) => {
+                    el.addEventListener("keydown", (e) => {
+                        if (e.key === "Enter") fetchSunData(true);
+                    });
+                });
+
+                DOM.date.addEventListener("change", () => {
+                    state.isManualDate = DOM.date.value !== getTodayDateString();
+                    fetchSunData(true);
+                });
+
+                fetchSunData();
+                drawClock();
+
+                setInterval(() => {
+                    fetchSunData();
+                    drawClock();
+                }, CONFIG.REFRESH_INTERVAL_MS);
+                initPanelToggles();
+            }
+
+            init();
+        </script>
+    </body>
+</html>
