@@ -9,6 +9,7 @@
           }
         </script>
         <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
         <title>Солнечные Часы (Sunrise-Sunset API v2)</title>
         <style>
             :root {
@@ -232,6 +233,64 @@
                 background: rgba(244, 162, 97, 0.15);
                 color: #f4a261;
                 border: 1px solid rgba(244, 162, 97, 0.35);
+            }
+            
+            @media (max-width: 768px) {
+                body {
+                    padding: 12px;
+                    justify-content: flex-start;
+                    padding-top: max(54px, calc(env(safe-area-inset-top) + 46px));
+                }
+
+                .view-toggles {
+                    top: max(12px, env(safe-area-inset-top));
+                    right: 12px;
+                    gap: 8px;
+                }
+
+                .view-toggles button {
+                    padding: 8px 14px;
+                    font-size: 14px;
+                }
+
+                canvas {
+                    width: 100%;
+                    max-width: min(94vw, 72vh);
+                }
+
+                body.clean-view canvas {
+                    max-width: min(96vw, 82vh);
+                }
+
+                #info {
+                    width: 100%;
+                    max-width: 94vw;
+                    font-size: 16px;
+                    line-height: 1.65;
+                }
+
+                .controls {
+                    width: 100%;
+                    max-width: 94vw;
+                    box-sizing: border-box;
+                    font-size: 15px;
+                    gap: 12px;
+                    padding: 14px;
+                }
+
+                /* font-size >= 16px отключает принудительный зум Safari при нажатии на поле ввода */
+                .controls input[type="number"],
+                .controls input[type="date"],
+                .controls select,
+                .controls button {
+                    font-size: 16px;
+                    padding: 8px 10px;
+                }
+
+                .controls input[type="checkbox"] {
+                    width: 18px;
+                    height: 18px;
+                }
             }
         </style>
         <script src="./tz.js"></script>
@@ -1095,9 +1154,8 @@
                         sunGrad.addColorStop(1, "rgba(10, 12, 18, 0.65)");
                         ctx.fillStyle = sunGrad;
                         ctx.fillRect(-moonR, -moonR, moonR * 2, moonR * 2);
-
                         ctx.save();
-                        ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
+                        ctx.filter = `blur(${blurPx.toFixed(1)}px)`;                        
                         ctx.beginPath();
                         const pad = blurPx * 2.5;
                         ctx.arc(0, 0, moonR + pad, 0, 2 * Math.PI);
